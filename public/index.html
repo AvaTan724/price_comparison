@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SmartPrice Subang</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    #map { height: 350px; width: 100%; border-radius: 1rem; }
+    .scrollbar-hide::-webkit-scrollbar { display: none; }
+    .fade-in { animation: fadeIn 0.5s ease-in; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+  </style>
+</head>
+<body class="bg-slate-50 p-4 min-h-screen font-sans text-slate-800">
+  <div class="max-w-7xl mx-auto space-y-6">
+    
+    <header class="flex justify-between items-center bg-white p-5 rounded-2xl shadow-sm border border-slate-100">
+      <div>
+        <h1 class="text-2xl font-bold text-slate-900 tracking-tight">SmartPrice <span class="text-blue-600">Subang</span></h1>
+        <p class="text-slate-500 text-sm">Live Grocery Map & Price Comparator</p>
+      </div>
+      <button onclick="findMe()" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-bold transition shadow-lg shadow-blue-200 flex items-center gap-2">
+        <span>📍</span> Find Me
+      </button>
+    </header>
+
+    <div id="map" class="shadow-md border border-slate-200 bg-slate-100 flex items-center justify-center text-slate-400 font-medium">Loading Map...</div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      
+      <div class="lg:col-span-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="font-bold text-lg">Live Feed</h2>
+          <span class="text-xs bg-green-100 text-green-700 px-2 py-1 rounded-full font-bold">Live</span>
+        </div>
+        
+        <div class="flex gap-2 overflow-x-auto pb-2 scrollbar-hide">
+          <button onclick="filterCategory('All')" class="cat-btn bg-slate-800 text-white px-4 py-2 rounded-full text-xs font-bold transition shadow-md">ALL</button>
+          <button onclick="filterCategory('AYAM')" class="cat-btn bg-white border px-4 py-2 rounded-full text-xs font-bold hover:bg-slate-50 transition">AYAM</button>
+          <button onclick="filterCategory('SAYUR')" class="cat-btn bg-white border px-4 py-2 rounded-full text-xs font-bold hover:bg-slate-50 transition">SAYUR</button>
+          <button onclick="filterCategory('BUAH')" class="cat-btn bg-white border px-4 py-2 rounded-full text-xs font-bold hover:bg-slate-50 transition">BUAH</button>
+          <button onclick="filterCategory('IKAN')" class="cat-btn bg-white border px-4 py-2 rounded-full text-xs font-bold hover:bg-slate-50 transition">IKAN</button>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-100 shadow-sm h-[500px] overflow-y-auto relative">
+          <table class="w-full text-left">
+            <thead class="bg-slate-50/90 backdrop-blur sticky top-0 border-b z-10">
+              <tr><th class="p-4 text-xs font-bold text-slate-500 uppercase">Product</th><th class="p-4 text-right text-xs font-bold text-slate-500 uppercase">Price</th><th class="p-4 text-xs font-bold text-slate-500 uppercase">Store</th></tr>
+            </thead>
+            <tbody id="table-body" class="divide-y text-sm"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-lg flex flex-col h-[600px] overflow-hidden">
+        
+        <div class="p-6 border-b bg-gradient-to-r from-slate-50 to-white">
+          <h2 class="font-bold text-lg mb-2 flex items-center gap-2">⚖️ Smart Comparator</h2>
+          <div class="relative">
+            <input type="text" id="compare-input" placeholder="Type a product (e.g., 'Chicken', 'Sawi')..." 
+                   class="w-full p-4 pl-12 border rounded-xl outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition shadow-sm text-lg">
+            <span class="absolute left-4 top-4 text-slate-400">🔍</span>
+            <button onclick="runCompare()" class="absolute right-2 top-2 bg-slate-900 text-white px-4 py-2 rounded-lg font-bold hover:bg-black transition">Compare</button>
+          </div>
+        </div>
+
+        <div id="results-area" class="flex-1 p-6 overflow-y-auto bg-slate-50/50">
+          <div id="empty-state" class="text-center text-slate-400 mt-20">
+            <p class="text-4xl mb-4">🛒</p>
+            <p>Enter a product name above to<br>find the best deals in Subang.</p>
+          </div>
+
+          <div id="comparison-grid" class="hidden grid-cols-1 md:grid-cols-2 gap-6">
+            <div class="space-y-4">
+              <div class="flex items-center gap-2 text-emerald-700 font-bold uppercase tracking-wider text-xs bg-emerald-100 p-2 rounded-lg w-fit">
+                <span>💰</span> Budget Friendly
+              </div>
+              <div id="budget-list" class="space-y-3"></div>
+            </div>
+
+            <div class="space-y-4">
+              <div class="flex items-center gap-2 text-purple-700 font-bold uppercase tracking-wider text-xs bg-purple-100 p-2 rounded-lg w-fit">
+                <span>✨</span> High Quality / Premium
+              </div>
+              <div id="quality-list" class="space-y-3"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let map, geocoder, allItems = [];
+    const plottedStores = new Set();
+    const storeMarkers = {}; 
+
+    // 1. Initialize Map
+    function initMap() {
+      const subang = { lat: 3.0738, lng: 101.6078 }; 
+      map = new google.maps.Map(document.getElementById("map"), {
+        zoom: 12,
+        center: subang,
+        styles: [{ featureType: "poi", elementType: "labels", stylers: [{ visibility: "off" }] }]
+      });
+      geocoder = new google.maps.Geocoder();
+      loadData();
+    }
+
+    // 2. Load Data
+    async function loadData() {
+      try {
+        const res = await fetch('/api/prices');
+        const data = await res.json();
+        allItems = data.items;
+        renderTable(allItems);
+
+        allItems.forEach(item => {
+          if (!plottedStores.has(item.store)) {
+            plottedStores.add(item.store);
+            geocodeAddress(item.store, item.address);
+          }
+        });
+      } catch (e) {
+        console.error("Load Error:", e);
+      }
+    }
+
+    // 3. Drop Pins
+    function geocodeAddress(storeName, address) {
+      const fullQuery = `${storeName}, ${address}, Malaysia`;
+      geocoder.geocode({ 'address': fullQuery }, (results, status) => {
+        if (status === 'OK') {
+          const marker = new google.maps.Marker({
+            map: map,
+            position: results[0].geometry.location,
+            title: storeName,
+            animation: google.maps.Animation.DROP
+          });
+          const infoWindow = new google.maps.InfoWindow({
+            content: `<div class="p-2 min-w-[150px]"><strong class="text-blue-600">${storeName}</strong><br><span class="text-xs text-slate-500">${address}</span></div>`
+          });
+          marker.infoWindow = infoWindow;
+          storeMarkers[storeName] = marker;
+          marker.addListener("click", () => {
+             Object.values(storeMarkers).forEach(m => m.infoWindow.close());
+             infoWindow.open(map, marker);
+          });
+        }
+      });
+    }
+
+    // 4. Locate Store (Fly to pin)
+    function locateStore(storeName) {
+      const marker = storeMarkers[storeName];
+      if (marker) {
+        document.getElementById('map').scrollIntoView({ behavior: 'smooth' });
+        map.setZoom(16);
+        map.panTo(marker.getPosition());
+        Object.values(storeMarkers).forEach(m => m.infoWindow.close());
+        marker.infoWindow.open(map, marker);
+        marker.setAnimation(google.maps.Animation.BOUNCE);
+        setTimeout(() => marker.setAnimation(null), 1400);
+      } else {
+        alert("Locating " + storeName + " on map...");
+      }
+    }
+
+    // 5. Store Logos (FIXED)
+    function getStoreLogo(storeName) {
+      const name = storeName.toLowerCase();
+      if (name.includes("giant")) return "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c2/Giant_Hypermarket_logo_2024.svg/1200px-Giant_Hypermarket_logo_2024.svg.png";
+      if (name.includes("lotus")) return "https://upload.wikimedia.org/wikipedia/commons/4/41/Lotus%27s_Malaysia_logo.png";
+      if (name.includes("jaya grocer")) return "https://upload.wikimedia.org/wikipedia/commons/7/7b/Jaya_Grocer_logo.png";
+      if (name.includes("aeon")) return "https://upload.wikimedia.org/wikipedia/commons/thumb/d/de/Aeon_logo.svg/2560px-Aeon_logo.svg.png";
+      if (name.includes("mydin")) return "https://upload.wikimedia.org/wikipedia/commons/thumb/9/9b/Mydin_logo.png/640px-Mydin_logo.png";
+      if (name.includes("village")) return "https://villagegrocer.com.my/wp-content/uploads/2019/04/village-grocer-logo.png";
+      if (name.includes("rosyam")) return "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQhYc4-3N4E0iX8Z5Z5k6l7m8n9o0p1q2r3s4t5u6v7w8x9y0z1"; 
+      if (name.includes("hero")) return "https://www.heromarket.com.my/images/logo.png";
+      if (name.includes("99")) return "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6f/99_Speedmart_logo.svg/1200px-99_Speedmart_logo.svg.png";
+      if (name.includes("nsk")) return "https://nskgrocer.com.my/wp-content/uploads/2021/11/nsk-grocer-logo.png";
+      return "https://cdn-icons-png.flaticon.com/512/3081/3081559.png"; 
+    }
+
+    // 6. Create Card (With Logo)
+    const createCard = (item, colorClass, badge = '') => {
+      const logoUrl = getStoreLogo(item.store);
+      return `
+        <div onclick="locateStore('${item.store.replace(/'/g, "\\'")}')" 
+             class="bg-white p-3 rounded-xl border-l-4 ${colorClass} shadow-sm fade-in hover:shadow-md hover:bg-slate-50 cursor-pointer transition relative group flex items-center gap-4">
+          <div class="w-16 h-16 bg-white rounded-lg border border-slate-100 p-1 flex items-center justify-center shadow-sm shrink-0">
+            <img src="${logoUrl}" alt="${item.store}" class="max-w-full max-h-full object-contain" 
+                 onerror="this.src='https://cdn-icons-png.flaticon.com/512/3081/3081559.png'">
+          </div>
+          <div class="flex-1 min-w-0">
+            <div class="flex justify-between items-start">
+              <div class="pr-2">
+                <h3 class="font-bold text-slate-800 text-sm truncate leading-tight">${item.product}</h3>
+                <p class="text-[10px] text-slate-500 mt-1 uppercase font-bold tracking-wide truncate">${item.store}</p>
+              </div>
+              <div class="text-right whitespace-nowrap">
+                 <div class="text-slate-900 font-extrabold text-lg">RM${item.price}</div>
+              </div>
+            </div>
+            ${badge}
+          </div>
+          <div class="absolute -top-2 -right-2 bg-blue-600 text-white rounded-full p-1 shadow-lg opacity-0 group-hover:opacity-100 transition transform scale-0 group-hover:scale-100 z-10">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.05 4.05a7 7 0 119.9 9.9L10 18.9l-4.95-4.95a7 7 0 010-9.9zM10 11a2 2 0 100-4 2 2 0 000 4z" clip-rule="evenodd" /></svg>
+          </div>
+        </div>`;
+    };
+
+    // 7. Render Table
+    function renderTable(data) {
+      document.getElementById('table-body').innerHTML = data.map(i => `
+        <tr class="hover:bg-blue-50 transition cursor-pointer group">
+          <td class="p-4"><div class="font-bold text-slate-800 group-hover:text-blue-600">${i.product}</div><span class="text-[10px] bg-slate-100 px-2 py-1 rounded text-slate-500 font-bold uppercase tracking-wider">${i.category || 'GENERIC'}</span></td>
+          <td class="p-4 text-right font-bold text-emerald-600 text-base">RM ${i.price}</td>
+          <td class="p-4 text-slate-500 text-xs">${i.store}</td>
+        </tr>`).join('');
+    }
+
+    async function runCompare() {
+      const input = document.getElementById('compare-input');
+      const prompt = input.value;
+      if (!prompt) return;
+
+      document.getElementById('empty-state').classList.add('hidden');
+      document.getElementById('comparison-grid').classList.remove('hidden');
+      document.getElementById('budget-list').innerHTML = '<div class="text-slate-400 italic">Searching...</div>';
+      document.getElementById('quality-list').innerHTML = '<div class="text-slate-400 italic">Searching...</div>';
+
+      try {
+        const res = await fetch('/api/compare', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt, currentData: allItems })
+        });
+        const data = await res.json();
+        
+        document.getElementById('budget-list').innerHTML = data.budgetFriendly.length 
+          ? data.budgetFriendly.map((item, i) => createCard(item, 'border-emerald-500', i===0 ? '<div class="mt-2 text-[10px] text-emerald-600 font-bold uppercase">🏆 Cheapest</div>' : '')).join('') 
+          : '<div class="p-4 bg-slate-100 rounded text-sm text-slate-500">No budget options found.</div>';
+
+        document.getElementById('quality-list').innerHTML = data.highQuality.length 
+          ? data.highQuality.map(item => createCard(item, 'border-purple-500')).join('') 
+          : '<div class="p-4 bg-slate-100 rounded text-sm text-slate-500">No premium options found.</div>';
+      } catch (err) { console.error(err); }
+    }
+
+    document.getElementById('compare-input').addEventListener('keypress', (e) => { if (e.key === 'Enter') runCompare(); });
+
+    function filterCategory(cat) {
+      const filtered = cat === 'All' ? allItems : allItems.filter(i => i.category && i.category.includes(cat));
+      renderTable(filtered);
+      document.querySelectorAll('.cat-btn').forEach(btn => {
+        const isActive = btn.innerText === cat;
+        btn.className = `cat-btn px-4 py-2 rounded-full text-xs font-bold transition shadow-md ${isActive ? 'bg-slate-800 text-white' : 'bg-white border text-slate-800 hover:bg-slate-50'}`;
+      });
+    }
+
+    function findMe() {
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(pos => {
+          const loc = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          new google.maps.Marker({ position: loc, map: map, title: "You", icon: 'http://maps.google.com/mapfiles/ms/icons/blue-dot.png' });
+          map.setCenter(loc);
+          map.setZoom(14);
+        });
+      }
+    }
+  </script>
+
+  <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDckTx--g_yNPqERz1LDURjhwsCDidM0-Y&callback=initMap" async defer></script>
+</body>
+</html>
